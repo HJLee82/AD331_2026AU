@@ -883,7 +883,6 @@ def run_heuristic_fallback(
 ```
 
 ## 4. Audit Findings
-## 4. Audit Findings
 
 **Summary:** The AI draft was well structured (Pydantic v2 throughout, a real DLQ, a date pre-parser), but it **could not run against my schema**, **re-sent the full document on every retry**, **had no backoff**, and **could leak part of an API key into the UI**. I also switched the provider from OpenAI to Anthropic to match the key I have.
 

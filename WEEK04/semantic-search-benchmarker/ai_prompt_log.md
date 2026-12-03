@@ -1300,6 +1300,7 @@ I ran the AI draft against my 12-file FastAPI corpus and 15 labeled queries, the
 
 **What was wrong:** `_StructureIndex.annotate()` put every section a chunk overlapped into `section_anchors`, even when the overlap was a single line. `matched_anchors()` then counted the chunk as correct for all of them. Bigger chunks touch more sections, so they collected "free" hits and inflated Hit Rate for `dense_fixed_1024`.
 
+*(Measured during the audit with a stand-in tokenizer; exact values differ slightly with tiktoken, but the pattern is the same.)*
 **Evidence (before → after the fix):**
 
 | Config | Share of corpus counted as "correct" per query, before | After |
@@ -1334,7 +1335,7 @@ overlapping = [s.anchor for _, s in credited if s.anchor]
 
 ### Finding 2: The fixed-size chunker cuts code blocks in half, and the draft never measured it
 
-**What was wrong:** `FixedSizeChunker` slices purely by token count, so windows end in the middle of fenced code blocks. With my corpus, 13 chunks at 256 tokens and 3 at 1024 tokens contain an unmatched code fence. The draft didn't flag or report this anywhere.
+**What was wrong:** `FixedSizeChunker` slices purely by token count, so windows end in the middle of fenced code blocks. With my corpus, 22 chunks at 256 tokens and 2 at 1024 tokens contain an unmatched code fence. The draft didn't flag or report this anywhere.
 
 **Decision:** I kept the fixed chunker naive on purpose because it is the baseline. Instead, I made the damage visible so the benchmark can compare it with the structure-aware chunker (0 split fences).
 
