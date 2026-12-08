@@ -1,0 +1,36 @@
+[project]
+name = "mcp-agent-tools"
+version = "0.1.0"
+description = "MCP server (SQLite, weather, calculator tools) with an OpenAI function-calling agent client"
+readme = "README.md"
+authors = [
+    { name = "Hyejin Lee", email = "wlslsue@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.29.0",
+    "mcp[cli]>=1.28,<2",
+    "openai>=3.66.0",
+    "pandas>=3.1.2",
+    "python-dotenv>=1.2.4",
+    "sqlglot>=30.38.0",
+    "streamlit>=1.68.0",
+]
+
+[project.scripts]
+mcp-agent-tools = "mcp_agent_tools:main"
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
