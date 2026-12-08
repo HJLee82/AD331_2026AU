@@ -1,4 +1,6 @@
 """Read-only SQL access to the enterprise operations SQLite database."""
+import time
+QUERY_TIMEOUT_S = 2.0
 import logging
 import re
 import sqlite3
@@ -96,11 +98,20 @@ def run_readonly_query(sql: str, db_path: Path, max_rows: int = MAX_ROWS) -> str
         raise FileNotFoundError(f"Database not found at {db_path}; run scripts/seed_db.py")
 
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    # Audit fix #2: mode=ro blocks writes, not runaway reads. Abort after a deadline.
+    deadline = time.monotonic() + QUERY_TIMEOUT_S
+    conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 10_000)
     try:
         conn.execute("PRAGMA query_only = ON")
         cursor = conn.execute(sql)
         columns = [d[0] for d in cursor.description or []]
         rows = cursor.fetchmany(max_rows + 1)
+    except sqlite3.OperationalError as exc:
+        if "interrupted" in str(exc):
+            raise TimeoutError(
+                f"Query exceeded {QUERY_TIMEOUT_S:.0f}s limit. Add a LIMIT or simplify it."
+            ) from None
+        raise
     finally:
         conn.close()
 

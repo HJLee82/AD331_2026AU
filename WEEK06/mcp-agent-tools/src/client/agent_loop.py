@@ -12,7 +12,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from mcp.client.stdio import get_default_environment, stdio_client
 from mcp.types import CallToolResult, TextContent, Tool
 from openai import AsyncOpenAI
 
@@ -114,11 +114,16 @@ async def main() -> None:
     if not os.getenv("OPENAI_API_KEY"):
         sys.exit("OPENAI_API_KEY is not set (add it to .env)")
 
+    # Audit fix #3: zero trust. The server gets a minimal env and never sees OPENAI_API_KEY.
+    server_env = get_default_environment()  # only PATH, HOME, USER, etc.
+    if "ENTERPRISE_DB_PATH" in os.environ:
+        server_env["ENTERPRISE_DB_PATH"] = os.environ["ENTERPRISE_DB_PATH"]
+
     server = StdioServerParameters(
         command=sys.executable,
         args=["-m", "src.server.mcp_server"],
         cwd=PROJECT_ROOT,
-        env={**os.environ},
+        env=server_env,
     )
     client = AsyncOpenAI()
 

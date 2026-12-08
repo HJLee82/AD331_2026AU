@@ -6,6 +6,7 @@ from typing import Callable
 
 MAX_EXPRESSION_LENGTH = 200
 MAX_EXPONENT = 1000
+MAX_RESULT_BITS = 4096  # ~1,233 digits; also stays under Python's 4,300-digit str() limit
 
 BINARY_OPS: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
@@ -72,8 +73,13 @@ def _eval(node: ast.AST) -> Number:
         if op is None:
             raise ValueError(f"Unsupported operator: {type(node.op).__name__}")
         left, right = _eval(node.left), _eval(node.right)
-        if isinstance(node.op, ast.Pow) and abs(right) > MAX_EXPONENT:
-            raise ValueError(f"Exponent too large (limit {MAX_EXPONENT})")
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > MAX_EXPONENT:
+                raise ValueError(f"Exponent too large (limit {MAX_EXPONENT})")
+            # Audit fix #1: estimate the result size BEFORE computing it
+            if isinstance(left, int) and isinstance(right, int) and right > 0:
+                if abs(left).bit_length() * right > MAX_RESULT_BITS:
+                    raise ValueError(f"Result too large (limit {MAX_RESULT_BITS} bits)")
         return op(left, right)
 
     if isinstance(node, ast.UnaryOp):
