@@ -3,6 +3,7 @@
 Run: uv run python -m src.client.agent_loop "How many orders are pending?"
      uv run python -m src.client.agent_loop          # interactive REPL
 """
+import time
 import asyncio
 import json
 import os
@@ -71,6 +72,17 @@ def _trace(label: str, text: str) -> None:
     flat = text.replace("\n", " ⏎ ")
     print(f"  {label} {flat[:TRACE_LIMIT]}{'…' if len(flat) > TRACE_LIMIT else ''}", file=sys.stderr)
 
+def server_params() -> StdioServerParameters:
+    """Zero trust: the server gets a minimal env and never sees OPENAI_API_KEY."""
+    server_env = get_default_environment()
+    if "ENTERPRISE_DB_PATH" in os.environ:
+        server_env["ENTERPRISE_DB_PATH"] = os.environ["ENTERPRISE_DB_PATH"]
+    return StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "src.server.mcp_server"],
+        cwd=PROJECT_ROOT,
+        env=server_env,
+    )
 
 async def run_agent(
     session: ClientSession,
@@ -79,6 +91,7 @@ async def run_agent(
     tools: list[dict[str, Any]],
     max_turns: int = MAX_TURNS,
     model: str = MODEL,
+    trace: list[dict[str, Any]] | None = None,
 ) -> str:
     """Drive the model/tool loop until the model answers in text or ``max_turns`` is hit.
 
@@ -101,9 +114,20 @@ async def run_agent(
         messages.append(message.model_dump(exclude_none=True))
         for call in message.tool_calls:
             _trace(f"[turn {turn}] → {call.function.name}", call.function.arguments)
+            started = time.perf_counter()
             output = await execute_tool_call(session, call.function.name, call.function.arguments)
+            latency_ms = (time.perf_counter() - started) * 1000
             _trace(f"[turn {turn}] ← {call.function.name}", output)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
+            if trace is not None:
+                trace.append({
+                    "turn": turn,
+                    "tool": call.function.name,
+                    "arguments": call.function.arguments,
+                    "result": output,
+                    "latency_ms": round(latency_ms, 1),
+                    "is_error": output.startswith("Error"),
+                })
 
     return f"Stopped after {max_turns} turns without a final answer. Try a more specific question."
 
@@ -115,16 +139,8 @@ async def main() -> None:
         sys.exit("OPENAI_API_KEY is not set (add it to .env)")
 
     # Audit fix #3: zero trust. The server gets a minimal env and never sees OPENAI_API_KEY.
-    server_env = get_default_environment()  # only PATH, HOME, USER, etc.
-    if "ENTERPRISE_DB_PATH" in os.environ:
-        server_env["ENTERPRISE_DB_PATH"] = os.environ["ENTERPRISE_DB_PATH"]
-
-    server = StdioServerParameters(
-        command=sys.executable,
-        args=["-m", "src.server.mcp_server"],
-        cwd=PROJECT_ROOT,
-        env=server_env,
-    )
+    server = server_params()
+    
     client = AsyncOpenAI()
 
     async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
