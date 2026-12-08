@@ -79,7 +79,8 @@ def calculate_expression(expression: str) -> str:
     """Safely evaluate ``expression`` with an AST whitelist (no eval/exec)."""
     logger.info("calculate_expression: %s", expression)
     try:
-        return str(safe_eval(expression))
+        result = safe_eval(expression)
+        return str(round(result, 10)) if isinstance(result, float) else str(result)
     except Exception as exc:
         logger.warning("calculate_expression failed: %s", exc)
         return format_error(exc)
