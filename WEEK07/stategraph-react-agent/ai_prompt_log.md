@@ -57,8 +57,15 @@ Provide clean, modular, strongly typed code.
 
 ## 2. Raw AI Output
 
-The unedited AI draft is preserved in git commit **"Raw AI draft"**
-(`git show <commit-hash> -- src/`). Files generated:
+The unedited AI draft is preserved in git commit **"Raw AI draft (full code; first commit captured empty files)"** (`<new-hash>`)
+(`git show <new-hash> -- src/`).
+
+> Note: the first "Raw AI draft" commit (`41c3d4e`) was made before the AI finished writing files,
+> so it captured empty source files. The full unedited draft was re-committed as `<new-hash>`;
+> the only edit since generation (SYSTEM_PROMPT) was reverted for that commit, and the test file
+> was placed back in `src/`, where the AI originally wrote it.
+
+Files generated:
 
 | File | Contents |
 |---|---|
@@ -66,7 +73,7 @@ The unedited AI draft is preserved in git commit **"Raw AI draft"**
 | `src/tools.py` | 2 safe + 2 sensitive `@tool` functions with fixed fake data; `is_sensitive()` reads `metadata["is_sensitive"]`; unknown tools fail closed |
 | `src/circuit_breaker.py` | `hash_tool_call()` (SHA-256 of sorted JSON), `evaluate()` (iteration limit + consecutive-repeat check), bounded hash window |
 | `src/graph.py` | 5 nodes, `Command(goto=...)` routing from breaker and gate, `interrupt()` in `human_approval_gate`, `build_graph(llm, checkpointer)` |
-| `tests/test_graph.py` | 6 tests using a scripted fake chat model |
+| `src/test_graph.py` | 6 tests using a scripted fake chat model. **Written to `src/` instead of `tests/`** (moved to `tests/` in Fix 1) |
 
 ---
 
@@ -143,7 +150,8 @@ PAUSED AT: ('human_approval_gate',)
 PENDING: ['scale_kubernetes_cluster', 'execute_wire_transfer']
 ```
 
-**Commit:** "Fix: HITL bypass via system prompt"
+**Commit:** "Fix 1: HITL bypass via system prompt; move tests into tests/"
+(`git diff HEAD~1 -- src/graph.py` at that commit shows only the SYSTEM_PROMPT lines changing.)
 
 ---
 
