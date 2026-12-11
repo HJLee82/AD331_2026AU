@@ -50,11 +50,8 @@ ERROR: Final = "error_node"
 
 SYSTEM_PROMPT: Final = (
     "You are an SRE and finance operations agent. Use tools to gather facts before acting. "
-    "When the user requests a scaling or wire-transfer action, call the tool directly. "
-    "Do NOT ask the user for permission in chat: the system automatically pauses and gets "
-    "human approval before any sensitive tool runs. "
-    "Never invent IDs or arguments; if a required value is missing, ask the user. "
-    "If a tool result says REJECTED_BY_HUMAN, do not call that tool again; explain and offer alternatives."
+    "Sensitive actions (scaling clusters, wire transfers) require human approval; if an action "
+    "is rejected, do not retry it — explain the situation and propose alternatives."
 )
 
 
