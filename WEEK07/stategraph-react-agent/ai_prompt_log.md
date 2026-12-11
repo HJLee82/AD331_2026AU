@@ -1,7 +1,21 @@
-# AI Prompt Log — State-Graph ReAct Agent with Short-Term Memory, Cycle Bounds & Human-in-the-Loop (HITL)
+# AI Prompt Log & Audit: State-Graph ReAct Agent
+
+**Student:** Hyejin
+**AI assistant used:** Claude Code
+**Model under test (runtime):** OpenAI `gpt-4o-mini` via `langchain-openai`
+**Graph engine:** LangGraph (`StateGraph` + `MemorySaver` checkpointer)
+
+---
 
 ## 1. Initial Prompt
 
+Adapted from the assignment's sample prompt. Changes from the original:
+- Node names were unified to the prompt's set (`agent_node`, `circuit_breaker_node`, `human_approval_gate`, `tool_executor_node`, `error_node`), because the assignment's Objective section used different names.
+- Rejection routes back to `agent_node` with a rejection ToolMessage (the assignment's Context section said `abort_recovery`; the prompt and Test 7 say `agent_node`).
+- Deterministic fake tool data was requested so demos and tests are repeatable.
+- `build_graph(llm, checkpointer)` was requested so tests can inject a fake LLM.
+
+```text
 You are a Principal AI Agent Architect specializing in deterministic state machines and LangGraph.
 
 Build a production-grade, state-graph-governed ReAct agent in Python 3.11+ with memory
@@ -37,18 +51,39 @@ Graph (src/graph.py):
 - Compile with MemorySaver() and support thread_id configs.
 
 Provide clean, modular, strongly typed code.
+```
 
 ---
- 
-## 2. Raw AI Output (unedited)
- 
-> Pasted exactly as Claude returned it, before any fixes.
+
+## 2. Raw AI Output
+
+The unedited AI draft is preserved in git commit **"Raw AI draft"**
+(`git show <commit-hash> -- src/`). Files generated:
+
+| File | Contents |
+|---|---|
+| `src/state.py` | `AgentState` TypedDict, `PendingApproval` payload, `ApprovalStatus` literal |
+| `src/tools.py` | 2 safe + 2 sensitive `@tool` functions with fixed fake data; `is_sensitive()` reads `metadata["is_sensitive"]`; unknown tools fail closed |
+| `src/circuit_breaker.py` | `hash_tool_call()` (SHA-256 of sorted JSON), `evaluate()` (iteration limit + consecutive-repeat check), bounded hash window |
+| `src/graph.py` | 5 nodes, `Command(goto=...)` routing from breaker and gate, `interrupt()` in `human_approval_gate`, `build_graph(llm, checkpointer)` |
+| `tests/test_graph.py` | 6 tests using a scripted fake chat model |
 
 ---
- 
-## 3. Audit Findings
 
-## Finding 1: HITL approval gate bypassed by the system prompt
+## 3. Audit Checklist (required checks from the assignment)
+
+| Check | Result | Notes |
+|---|---|---|
+| State mutation vs. pure returns | ✅ Pass | Every node returns a dict or `Command`; no `state[...].append()` anywhere. |
+| Infinite loop on human rejection | ⚠️ Partial | Rejection ToolMessages are injected and the prompt says not to retry, but rejected calls are not recorded by the breaker (see upcoming finding). |
+| Payload hashing normalization | ✅ Pass | `json.dumps([name, dict(args)], sort_keys=True, separators=(",", ":"))` before SHA-256 (`circuit_breaker.py:32`). |
+| Thread ID & session isolation | ✅ Pass (so far) | No hardcoded `thread_id` in the graph code. To re-check when building `app.py`. |
+
+---
+
+## 4. Findings
+
+### Finding 1: HITL approval gate bypassed by the system prompt
 
 **Severity:** High. Sensitive actions were never routed to the human approval gate.
 
@@ -81,7 +116,7 @@ the $1500 to recipient **V-8812**.
 Please advise on how to proceed with the scaling and the wire transfer.
 PAUSED AT: ()
 ```
-Message history showed the model also called
+Message history (thread `smoke-2`) showed the model also called
 `check_billing_balance({'account_id': 'account-id'})`, a made-up placeholder ID the user never gave.
 
 **Why it's a bug:**
@@ -102,10 +137,17 @@ SYSTEM_PROMPT: Final = (
 ```
 
 **Result after fix (thread `smoke-4`):**
+```text
 ['agent_node'] → ['circuit_breaker_node'] → ['tool_executor_node'] → ['agent_node'] → ['circuit_breaker_node'] → ['__interrupt__']
 PAUSED AT: ('human_approval_gate',)
 PENDING: ['scale_kubernetes_cluster', 'execute_wire_transfer']
+```
+
+**Commit:** "Fix: HITL bypass via system prompt"
 
 ---
- 
-## 4. Summary
+
+<!-- Next findings to add after testing:
+     - Finding 2: iteration limit trips at 7, not 6 (circuit_breaker.py:55, `>` vs `>=`)
+     - Finding 3: rejected sensitive calls are not recorded, so a repeated proposal re-triggers approval
+-->
