@@ -117,7 +117,7 @@ def test_iteration_limit_trips_breaker() -> None:
     ])
     graph = build_graph(llm, MemorySaver())
     out = graph.invoke(initial_state("Loop forever"), cfg("t5"))
-    assert out["iteration_count"] == 7
+    assert out["iteration_count"] == 6
     assert "ITERATION_LIMIT" in out["messages"][-1].content
 
 

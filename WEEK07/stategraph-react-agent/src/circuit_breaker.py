@@ -52,11 +52,11 @@ def evaluate(
 ) -> BreakerVerdict:
     """Trip if the iteration budget is exceeded, or if any proposed call is identical to the
     call immediately preceding it (the last executed call, or its neighbor in the same batch)."""
-    if iteration_count > max_iterations:
+    if iteration_count >= max_iterations:
         return BreakerVerdict(
             True,
             TripReason.ITERATION_LIMIT,
-            f"iteration_count={iteration_count} exceeds limit of {max_iterations}",
+            f"iteration_count={iteration_count} reached limit of {max_iterations}",
         )
 
     previous: str | None = executed_tool_hashes[-1] if executed_tool_hashes else None
