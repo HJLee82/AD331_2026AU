@@ -25,6 +25,9 @@ Rules:
   "<call> -> <expected result | raises ExceptionType>". Cover happy paths,
   boundaries (empty, zero, negative, very large, unicode), invalid types and
   idempotency where relevant. Aim for 8-15 cases.
+- Expected values are the test oracle: compute each one step by step and
+  double-check it. Prefer short inputs whose results are easy to verify by
+  hand; never guess a large result.
 - interfaces: exact Python 3.11 signatures with type hints and one-line
   docstrings for every public function/class in solution.py.
 - Standard library only. No I/O, network, randomness or time dependence

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from openai import OpenAI
@@ -53,6 +54,7 @@ class Orchestrator:
         max_iterations: int = MAX_ITERATIONS,
         model: str = DEFAULT_MODEL,
         client: OpenAI | None = None,
+        on_event: Callable[[str, object], None] | None = None,
     ) -> None:
         if max_iterations < 1:
             raise ValueError("max_iterations must be >= 1")
@@ -61,6 +63,7 @@ class Orchestrator:
         self.spec_agent = SpecAgent(client, model)
         self.coder_agent = CoderAgent(client, model)
         self.reviewer_agent = ReviewerAgent(client, model)
+        self._on_event = on_event
 
     def run(self, user_request: str) -> OrchestrationResult:
         if not user_request.strip():
@@ -68,6 +71,7 @@ class Orchestrator:
 
         logger.info("=== Spec phase ===")
         spec = self.spec_agent.run(user_request)
+        self._emit("spec", spec)
 
         code: CodeArtifact | None = None
         report: QAReport | None = None
@@ -79,7 +83,9 @@ class Orchestrator:
 
             # State handed forward is ONLY the latest structured artifacts.
             code = self.coder_agent.run(spec, iteration, previous_code=code, qa_report=report)
+            self._emit("code", code)
             report = self.reviewer_agent.run(code, spec)
+            self._emit("report", report)
 
             trace.append(
                 IterationRecord(
@@ -94,16 +100,29 @@ class Orchestrator:
 
             if report.tests_passed:
                 logger.info("PASSED on iteration %d (%d tests)", iteration, report.total_tests)
-                return OrchestrationResult("PASSED", spec, code, report, iteration, trace)
+                result = OrchestrationResult("PASSED", spec, code, report, iteration, trace)
+                self._emit("done", result)
+                return result
 
         # Bound reached without a green suite.
         assert report is not None and code is not None
         report = report.model_copy(update={"status": "MAX_CYCLES_EXCEEDED"})
         trace[-1].status = "MAX_CYCLES_EXCEEDED"
         self._log_failure_trace(spec, trace, report)
-        return OrchestrationResult(
+        result = OrchestrationResult(
             "MAX_CYCLES_EXCEEDED", spec, code, report, self.max_iterations, trace
         )
+        self._emit("done", result)
+        return result
+
+    def _emit(self, event: str, payload: object) -> None:
+        """Optional UI hook; a broken callback must never kill the run."""
+        if self._on_event is None:
+            return
+        try:
+            self._on_event(event, payload)
+        except Exception:  # noqa: BLE001
+            logger.exception("on_event callback failed for %s", event)
 
     def _log_failure_trace(
         self, spec: SpecArtifact, trace: list[IterationRecord], report: QAReport

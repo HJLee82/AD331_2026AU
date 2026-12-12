@@ -134,6 +134,8 @@ def run_tests(
             "--no-header",
             "-p",
             "no:cacheprovider",
+            "-p",
+            "no:asyncio",
             "--rootdir",
             workdir,
         ]
