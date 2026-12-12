@@ -132,3 +132,24 @@ def test_thread_isolation_and_turn_reset() -> None:
     assert [m.content for m in out["messages"]] == ["hi", "first answer", "again", "second answer"]
     assert out["iteration_count"] == 1  # reset on new human turn
     assert graph.get_state(cfg("other-thread")).values == {}
+
+
+def test_rejected_call_is_not_reproposed() -> None:
+    transfer = dict(recipient_id="R-9", amount_usd=500.0)
+    llm = ScriptedChatModel(responses=[
+        AIMessage(content="", tool_calls=[call("execute_wire_transfer", **transfer)]),
+        AIMessage(content="", tool_calls=[call("execute_wire_transfer", **transfer)]),  # stubborn retry
+        AIMessage(content="Understood, transfer cancelled."),
+    ])
+    graph = build_graph(llm, MemorySaver())
+    graph.invoke(initial_state("Wire $500 to R-9"), cfg("t7"))
+    graph.invoke(Command(resume="REJECTED"), cfg("t7"))
+
+    
+    # The same rejected action must NOT ask the human for approval a second time
+    assert graph.get_state(cfg("t7")).next != ("human_approval_gate",)
+
+    # The same rejected action must NOT ask the human for approval a second time
+    assert graph.get_state(cfg("t7")).next != ("human_approval_gate",)
+    assert "REJECTED_CALL_REPROPOSED" in graph.get_state(cfg("t7")).values["messages"][-1].content
+

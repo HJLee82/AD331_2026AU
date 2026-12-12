@@ -18,6 +18,7 @@ HASH_WINDOW: Final = 20  # number of recent executed-call hashes retained in sta
 class TripReason(str, Enum):
     ITERATION_LIMIT = "ITERATION_LIMIT"
     REPEATED_TOOL_CALL = "REPEATED_TOOL_CALL"
+    REJECTED_CALL_REPROPOSED = "REJECTED_CALL_REPROPOSED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,7 @@ def evaluate(
     executed_tool_hashes: Sequence[str],
     tool_calls: Sequence[ToolCall],
     max_iterations: int = MAX_ITERATIONS,
+    rejected_tool_hashes: Sequence[str] = (), 
 ) -> BreakerVerdict:
     """Trip if the iteration budget is exceeded, or if any proposed call is identical to the
     call immediately preceding it (the last executed call, or its neighbor in the same batch)."""
@@ -58,6 +60,15 @@ def evaluate(
             TripReason.ITERATION_LIMIT,
             f"iteration_count={iteration_count} reached limit of {max_iterations}",
         )
+    
+    rejected = set(rejected_tool_hashes)
+    for call, digest in zip(tool_calls, hash_tool_calls(tool_calls), strict=True):
+        if digest in rejected:
+            return BreakerVerdict(
+                True,
+                TripReason.REJECTED_CALL_REPROPOSED,
+                f"'{call['name']}' was already rejected by the human reviewer",
+            )
 
     previous: str | None = executed_tool_hashes[-1] if executed_tool_hashes else None
     for call, digest in zip(tool_calls, hash_tool_calls(tool_calls), strict=True):

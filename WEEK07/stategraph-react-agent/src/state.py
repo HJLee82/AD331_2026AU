@@ -35,3 +35,4 @@ class AgentState(TypedDict):
     executed_tool_hashes: list[str]
     pending_approval: Optional[PendingApproval]
     approval_status: Optional[ApprovalStatus]
+    rejected_tool_hashes: list[str]

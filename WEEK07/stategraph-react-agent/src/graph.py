@@ -95,6 +95,7 @@ def make_agent_node(llm: BaseChatModel):
         update: dict[str, Any] = {"messages": [response], "iteration_count": iteration}
         if new_turn:
             update["executed_tool_hashes"] = []
+            update["rejected_tool_hashes"] = []
         return update
 
     return agent_node
@@ -111,7 +112,12 @@ def circuit_breaker_node(
     state: AgentState,
 ) -> Command[Literal["error_node", "human_approval_gate", "tool_executor_node"]]:
     ai, tool_calls = _pending_tool_calls(state["messages"])
-    verdict = evaluate(state.get("iteration_count", 0), state.get("executed_tool_hashes", []), tool_calls)
+    verdict = evaluate(
+        state.get("iteration_count", 0),
+        state.get("executed_tool_hashes", []),
+        tool_calls,
+        rejected_tool_hashes=state.get("rejected_tool_hashes", []),
+    )
     if verdict.tripped:
         return Command(goto=ERROR)
 
@@ -149,9 +155,10 @@ def human_approval_gate(state: AgentState) -> Command[Literal["tool_executor_nod
         )
         for tc in tool_calls
     ]
+    rejected_hashes = hash_tool_calls([tc for tc in tool_calls if is_sensitive(tc["name"])])   # ← ADD THIS
     return Command(
         goto=AGENT,
-        update={"messages": rejections, "approval_status": "REJECTED", "pending_approval": None},
+        update={"messages": rejections, "approval_status": "REJECTED", "pending_approval": None, "rejected_tool_hashes": append_hashes(state.get("rejected_tool_hashes", []), rejected_hashes) },
     )
 
 
@@ -183,7 +190,7 @@ def tool_executor_node(state: AgentState) -> dict[str, Any]:
 
 def error_node(state: AgentState) -> dict[str, Any]:
     _, tool_calls = _pending_tool_calls(state["messages"])
-    verdict = evaluate(state.get("iteration_count", 0), state.get("executed_tool_hashes", []), tool_calls)
+    verdict = evaluate(state.get("iteration_count", 0), state.get("executed_tool_hashes", []), tool_calls, rejected_tool_hashes=state.get("rejected_tool_hashes", []))
     reason = verdict.detail or "Circuit breaker tripped."
 
     # Close every dangling tool call so the thread remains valid for future turns.
@@ -239,6 +246,7 @@ def initial_state(user_input: str) -> AgentState:
         "executed_tool_hashes": [],
         "pending_approval": None,
         "approval_status": None,
+        "rejected_tool_hashes": [],
     }
 
 
