@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from typing import Any, Final, Literal
+from langchain_core.tools import BaseTool
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -81,8 +82,8 @@ def _normalize_decision(resume: Any) -> tuple[ApprovalStatus, str]:
 
 
 # ------------------------------------------------------------------------------- nodes
-def make_agent_node(llm: BaseChatModel):
-    model = llm.bind_tools(ALL_TOOLS)
+def make_agent_node(llm: BaseChatModel, tools: Sequence[BaseTool]):
+    model = llm.bind_tools(list(tools))
 
     def agent_node(state: AgentState) -> dict[str, Any]:
         messages = state["messages"]
@@ -216,6 +217,7 @@ def error_node(state: AgentState) -> dict[str, Any]:
 def build_graph(
     llm: BaseChatModel,
     checkpointer: BaseCheckpointSaver | None = None,
+    tools: Sequence[BaseTool] | None = None,
 ) -> CompiledStateGraph:
     """Compile the agent graph. Pass any chat model supporting ``bind_tools`` (or a fake for
     tests). A checkpointer is required for ``interrupt()``; defaults to ``MemorySaver()``.
@@ -223,7 +225,7 @@ def build_graph(
     Invoke with ``config={"configurable": {"thread_id": "<id>"}}``.
     """
     builder = StateGraph(AgentState)
-    builder.add_node(AGENT, make_agent_node(llm))
+    builder.add_node(AGENT, make_agent_node(llm, tools if tools is not None else ALL_TOOLS))
     builder.add_node(BREAKER, circuit_breaker_node)
     builder.add_node(APPROVAL, human_approval_gate)
     builder.add_node(EXECUTOR, tool_executor_node)
