@@ -1,0 +1,12 @@
+services:
+  squad:
+    build: .
+    ports:
+      - "8501:8501"
+    env_file: .env            # OPENAI_API_KEY stays out of the image
+    restart: unless-stopped
+
+  tests:                      # docker compose run --rm tests
+    build: .
+    command: ["pytest", "-v"]
+    profiles: ["test"]
