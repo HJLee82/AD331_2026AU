@@ -72,6 +72,14 @@ def execute_wire_transfer(recipient_id: str, amount_usd: float) -> dict[str, Any
         "confirmation_id": f"WT-{recipient_id}-{int(round(amount_usd * 100))}",
     }
 
+# ------------------------------------------------------------------ demo: failing tool
+@tool
+def query_legacy_billing_api(endpoint: str) -> dict[str, Any]:
+    """Query the legacy billing API. It is currently down and ALWAYS fails.
+
+    Used only to demonstrate the circuit breaker (UI toggle + tests). Not bound to the LLM by default.
+    """
+    raise ConnectionError(f"legacy billing API unavailable (HTTP 503) for {endpoint}")
 
 for _sensitive in (scale_kubernetes_cluster, execute_wire_transfer):
     _sensitive.metadata = {**(_sensitive.metadata or {}), SENSITIVE_KEY: True}
@@ -80,7 +88,8 @@ for _sensitive in (scale_kubernetes_cluster, execute_wire_transfer):
 SAFE_TOOLS: Final[list[BaseTool]] = [query_service_metrics, check_billing_balance]
 SENSITIVE_TOOLS: Final[list[BaseTool]] = [scale_kubernetes_cluster, execute_wire_transfer]
 ALL_TOOLS: Final[list[BaseTool]] = [*SAFE_TOOLS, *SENSITIVE_TOOLS]
-TOOL_REGISTRY: Final[dict[str, BaseTool]] = {t.name: t for t in ALL_TOOLS}
+FAILING_DEMO_TOOL: Final[BaseTool] = query_legacy_billing_api
+TOOL_REGISTRY: Final[dict[str, BaseTool]] = {t.name: t for t in [*ALL_TOOLS, FAILING_DEMO_TOOL]}
 
 
 def is_sensitive(tool_name: str) -> bool:
