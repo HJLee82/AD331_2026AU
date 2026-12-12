@@ -15,9 +15,12 @@ logger = logging.getLogger(__name__)
 
 # Modules generated code has no business importing for a pure-logic feature.
 _SUSPICIOUS_MODULES = frozenset(
-    {"subprocess", "socket", "shutil", "ctypes", "multiprocessing", "requests", "urllib"}
+    {
+        "subprocess", "socket", "shutil", "ctypes", "multiprocessing", "requests", "urllib",
+        "os", "importlib", "builtins", "pty", "signal",
+    }
 )
-_SUSPICIOUS_CALLS = frozenset({"eval", "exec", "__import__", "compile"})
+_SUSPICIOUS_CALLS = frozenset({"eval", "exec", "__import__", "compile", "open", "breakpoint"})
 
 
 class _ReviewOutput(BaseModel):
@@ -108,6 +111,20 @@ actionable fixes, most important first. Do not rewrite whole files.
         result = run_tests(code.implementation_code, code.test_code)
         output = result.combined_output
         failed = result.failed + result.errors
+
+        # Deterministic gate: skip/xfail can't be used to dodge a failing test.
+        if result.exit_code == 0 and result.skipped:
+            return QAReport(
+                tests_passed=False,
+                total_tests=result.total,
+                failed_tests=0,
+                execution_output=output,
+                review_feedback=[
+                    f"{result.skipped} test(s) were skipped or marked xfail. Remove the "
+                    "skip/xfail markers and fix the implementation instead."
+                ],
+                status="NEEDS_REVISION",
+            )
 
         if result.success:
             logger.info("[reviewer] iteration %d: %d/%d passed", code.iteration, result.passed, result.total)

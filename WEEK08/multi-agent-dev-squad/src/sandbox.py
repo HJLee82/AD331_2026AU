@@ -41,6 +41,7 @@ class SandboxResult:
     passed: int
     failed: int
     errors: int
+    skipped: int = 0  # skipped + xfailed + xpassed
 
     @property
     def total(self) -> int:
@@ -49,7 +50,12 @@ class SandboxResult:
     @property
     def success(self) -> bool:
         # pytest exit code 0 == all collected tests passed; require >=1 test.
-        return self.exit_code == 0 and not self.timed_out and self.passed > 0
+        return (
+            self.exit_code == 0
+            and not self.timed_out
+            and self.passed > 0
+            and self.skipped == 0
+        )
 
     @property
     def combined_output(self) -> str:
@@ -67,8 +73,8 @@ def truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return f"{text[:half]}\n... [truncated {len(text) - limit} chars] ...\n{text[-half:]}"
 
 
-def _parse_counts(output: str) -> tuple[int, int, int]:
-    passed = failed = errors = 0
+def _parse_counts(output: str) -> tuple[int, int, int, int]:
+    passed = failed = errors = skipped = 0
     for count, kind in _SUMMARY_RE.findall(output):
         n = int(count)
         if kind == "passed":
@@ -77,7 +83,9 @@ def _parse_counts(output: str) -> tuple[int, int, int]:
             failed = n
         elif kind.startswith("error"):
             errors = n
-    return passed, failed, errors
+        else:  # skipped / xfailed / xpassed
+            skipped += n
+    return passed, failed, errors, skipped
 
 
 def _scrubbed_env(workdir: str) -> dict[str, str]:
@@ -157,7 +165,7 @@ def run_tests(
                 errors=0,
             )
 
-        passed, failed, errors = _parse_counts(proc.stdout)
+        passed, failed, errors, skipped = _parse_counts(proc.stdout)
         return SandboxResult(
             exit_code=proc.returncode,
             stdout=truncate(proc.stdout),
@@ -166,4 +174,5 @@ def run_tests(
             passed=passed,
             failed=failed,
             errors=errors,
+            skipped=skipped,
         )
