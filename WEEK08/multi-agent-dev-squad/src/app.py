@@ -178,10 +178,16 @@ def render_report(report: QAReport, iteration: int) -> None:
         st.code(report.execution_output or "(no output)", language="text")
 
 
-def render_timeline_entry(iteration: int, status: str, failed: int, total: int, feedback: list[str]) -> None:
+def render_timeline_entry(
+    iteration: int, status: str, failed: int, total: int, feedback: list[str], output: str = ""
+) -> None:
     icon = "🟢" if status == "PASSED" else "🔴"
     with time_box.expander(f"{icon} Iteration {iteration}: {status} ({failed}/{total} failed)"):
+        st.markdown("**QA feedback sent to the Coder**")
         st.markdown("\n".join(f"- {f}" for f in feedback) or "- All tests passed.")
+        if status != "PASSED" and output:
+            st.markdown("**Failure trace sent to the Coder (pytest output)**")
+            st.code(output, language="text")
 
 
 # ---------- orchestrator event hook ----------
@@ -198,7 +204,11 @@ def on_event(event: str, payload) -> None:
     elif event == "report":
         it = state.get("iteration", 1)
         render_report(payload, it)
-        render_timeline_entry(it, payload.status, payload.failed_tests, payload.total_tests, payload.review_feedback)
+        state.setdefault("reports", []).append((it, payload))
+        render_timeline_entry(
+            it, payload.status, payload.failed_tests, payload.total_tests,
+            payload.review_feedback, payload.execution_output,
+        )
     elif event == "done":
         state["result"] = payload
         show_status(payload.status)
@@ -206,7 +216,7 @@ def on_event(event: str, payload) -> None:
 
 # ---------- run / re-render ----------
 if run_clicked:
-    for key in ("result", "iteration"):
+    for key in ("result", "iteration", "reports"):
         st.session_state.pop(key, None)
     show_iteration(0)
     show_status("running")
@@ -227,8 +237,11 @@ elif "result" in st.session_state:
         render_code(result.final_code)
     if result.final_report:
         render_report(result.final_report, result.iterations)
-    for rec in result.trace:
-        render_timeline_entry(rec.iteration, rec.status, rec.failed_tests, rec.total_tests, rec.feedback)
+    for it, rep in st.session_state.get("reports", []):
+        status = result.status if (it == result.iterations and not rep.tests_passed) else rep.status
+        render_timeline_entry(
+            it, status, rep.failed_tests, rep.total_tests, rep.review_feedback, rep.execution_output
+        )
 else:
     show_iteration(0)
     status_box.metric("Convergence", "—")
