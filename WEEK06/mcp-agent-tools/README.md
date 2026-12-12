@@ -1,71 +1,109 @@
 # MCP Agent Tools
 
-A FastMCP server exposing three tools, and a client that drives them through an autonomous
-OpenAI (`gpt-4o-mini`) function-calling loop over stdio.
+An MCP server with three sandboxed tools (read-only SQL, live weather, safe math) and a client that runs an autonomous function-calling loop with `gpt-4o-mini`, plus a Streamlit UI with an MCP inspector and a security workbench.
 
-| Tool | What it does | Safety |
-|---|---|---|
-| `query_database(sql_query)` | SELECT over `data/enterprise_ops.db` (customers, products, inventory, orders) | sqlglot AST check (single SELECT/UNION only, no DML/DDL/ATTACH/PRAGMA nodes) + keyword backstop + SQLite `mode=ro` connection with `query_only` |
-| `get_current_weather(city)` | Open-Meteo geocoding + current forecast via `httpx.AsyncClient` | 10 s timeout, unknown cities return an error |
-| `calculate_expression(expression)` | Exact arithmetic with `+ - * / // % **`, `pi`, `e`, `sqrt`, `log`, `sin`, `round`, `min`, `max`, … | `ast.parse` + node whitelist, no `eval`/`exec`; length and exponent caps |
+## Architecture
 
-Tool failures never crash the server. They come back to the model as `Error: <Type>: <message>`
-so it can correct its input and retry.
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant H as Streamlit Host + MCP Client
+    participant L as OpenAI gpt-4o-mini
+    participant S as MCP Server (stdio)
+    participant D as SQLite (mode=ro)
+    participant W as Open-Meteo API
 
-## Layout
-
-```
-src/server/mcp_server.py      FastMCP server + tool registration
-src/server/tools/             database.py, weather.py, calculator.py (pure, testable logic)
-src/client/agent_loop.py      stdio ClientSession + OpenAI tool-calling loop (max_turns=5)
-scripts/seed_db.py            (re)creates data/enterprise_ops.db
-tests/                        pytest suite (no network or API key needed)
+    H->>S: initialize + tools/list (JSON-RPC 2.0)
+    S-->>H: 3 tool schemas
+    U->>H: prompt
+    H->>L: messages + tool schemas
+    loop until text answer or max_turns = 5
+        L-->>H: tool_calls (finish_reason = "tool_calls")
+        H->>S: tools/call for each tool_call
+        alt query_database
+            S->>D: validated single SELECT (2 s deadline)
+        else get_current_weather
+            S->>W: geocode + forecast (httpx async)
+        else calculate_expression
+            S->>S: AST whitelist evaluation
+        end
+        S-->>H: result or "Error: ..."
+        H->>L: role="tool" + matching tool_call_id
+    end
+    L-->>H: final text answer
+    H-->>U: answer + tool-call timeline
 ```
 
 ## Setup
 
 ```bash
 uv sync
-cp .env.example .env               # then set OPENAI_API_KEY
-uv run python scripts/seed_db.py   # only if data/enterprise_ops.db is missing
+cp .env.example .env              # add your OPENAI_API_KEY
+uv run python scripts/seed_db.py  # creates data/enterprise_ops.db (4 tables, 30 rows)
 ```
 
 ## Run
 
-```bash
-# One-shot question (tool-call trace goes to stderr, answer to stdout)
-uv run python -m src.client.agent_loop "How many PENDING orders ship to Seattle, what's the weather there, and what is the total value of those orders with 8.5% tax?"
+| What | Command |
+|---|---|
+| Streamlit UI | `uv run streamlit run app.py` |
+| CLI agent | `uv run python -m src.client.agent_loop "your question"` |
+| MCP Inspector | `uv run mcp dev src/server/mcp_server.py` |
+| Tests | `uv run python -m pytest -v` |
+| Docker | `docker build -t mcp-agent-tools . && docker run --rm -p 8510:8501 --env-file .env mcp-agent-tools` |
 
-# Interactive REPL
-uv run python -m src.client.agent_loop
+**Demo prompt:** "How many units of SKU-90210 are in our Seattle warehouse? What's the current weather in Seattle? And what is a 3.5% insurance premium on order #4492's total value (quantity × unit price)?"
 
-# Inspect the server alone in the MCP Inspector
-uv run mcp dev src/server/mcp_server.py
-```
+## Tools and security boundaries
 
-Example trace:
+| Tool | What it does | Security boundary |
+|---|---|---|
+| `query_database(sql_query)` | Runs one SELECT on `enterprise_ops.db` | `mode=ro` URI + `PRAGMA query_only`; single statement; must be SELECT; keyword checks outside string literals; 100-row cap; **2-second deadline** via `set_progress_handler` |
+| `get_current_weather(city)` | Open-Meteo geocoding + current forecast | Async `httpx` with timeout; HTTP errors returned as text; no API key needed |
+| `calculate_expression(expression)` | Arithmetic and a few `math` functions | `ast` whitelist, no `eval`/`exec`; exponent cap 1000; **result-size cap 4096 bits**; floats rounded to 10 places |
+| Client → server | Starts the server as a child process over stdio | **Minimal environment**: the server never receives `OPENAI_API_KEY` |
 
-```
-[turn 1] → query_database {"sql_query": "SELECT COUNT(*) ..., SUM(unit_price * quantity) ... WHERE status = 'PENDING' AND destination_city = 'Seattle'"}
-[turn 1] ← query_database pending_count | total_value ⏎ 2 | 29300.0
-[turn 1] → get_current_weather {"city": "Seattle"}
-[turn 1] ← get_current_weather Seattle, Washington, United States: 9.3 °C, Overcast, precipitation 0.0 mm, wind 21.8 km/h
-[turn 2] → calculate_expression {"expression": "29300 * 1.085"}
-[turn 2] ← calculate_expression 31790.5
-There are 2 PENDING orders shipping to Seattle ... total including 8.5% tax is $31,790.50.
-```
+## Adversarial vectors
 
-## How the loop works
+| Attack | Example | Defense | Test |
+|---|---|---|---|
+| Destructive SQL | `DROP TABLE inventory` | Keyword + SELECT-only validation, `mode=ro` | `test_sql_writes_rejected` |
+| Stacked query | `SELECT 1; DROP TABLE inventory` | Single-statement check | `test_sql_writes_rejected` |
+| Runaway read (DoS) | Infinite recursive CTE | 2 s progress-handler deadline | `test_audit2_runaway_query_times_out` |
+| Code execution | `__import__('os').system('ls')` | AST whitelist (no calls outside the allowed functions) | `test_import_payload_rejected` |
+| CPU/memory bomb | `((10**1000)**1000)**1000` | Result size estimated before `**` | `test_audit1_nested_power_rejected_fast` |
+| Secret exposure | Compromised server reads env | Minimal env for the server process | `test_audit3_server_never_gets_openai_key` |
 
-1. `session.list_tools()` → each MCP `Tool` becomes `{"type": "function", "function": {name, description, parameters: inputSchema}}`.
-2. Send system prompt + user prompt + tools to the model.
-3. If the reply has `tool_calls`, run each through `session.call_tool()` and append a `role="tool"` message with the matching `tool_call_id`, then go back to step 2.
-4. Stop on a plain-text reply, or after 5 turns.
+## Required tests
 
-Environment overrides: `OPENAI_MODEL` (default `gpt-4o-mini`), `ENTERPRISE_DB_PATH`.
+| # | Test | File |
+|---|---|---|
+| 1 | SQL read | `tests/test_tools.py` |
+| 2 | Weather with mocked Open-Meteo | `tests/test_tools.py` |
+| 3 | `2 + 3 * (4 - 1) ** 2 = 29` | `tests/test_tools.py` |
+| 4 | Discovery finds 3 tools (real stdio server) | `tests/test_client.py` |
+| 5 | Chained SQL → math loop ends within 3 turns (fake OpenAI) | `tests/test_client.py` |
+| 6 | DROP / UPDATE / INSERT / stacked rejected | `tests/test_security.py` |
+| 7 | `__import__` payload rejected | `tests/test_security.py` |
 
-## Tests
+Plus 3 audit regression tests and 58 tests from the original draft: **71 passing**.
 
-```bash
-uv run pytest -q
-```
+## AI audit summary
+
+The raw AI draft blocked every obvious attack, so I probed it with denial-of-service inputs and code checks. Full log, probe output and diffs are in [`ai_prompt_log.md`](ai_prompt_log.md).
+
+| # | Flaw in the AI draft | Fix |
+|---|---|---|
+| 1 | Exponent cap bypassed by nesting: `((10**1000)**1000)**1000` hung the server | Result-size check before `**` |
+| 2 | No query deadline: a recursive CTE (valid read-only SELECT) never returned | 2 s `set_progress_handler` deadline |
+| 3 | `env={**os.environ}` passed `OPENAI_API_KEY` to the server process | `get_default_environment()` only |
+| 5 | `777.0000000000001` from float math | Round float results |
+
+**Lesson:** read-only is not the same as safe. `mode=ro` stops writes, but not a read that never ends.
+
+## Design decisions
+
+- **Transport:** stdio (local child process). The remote transport would be Streamable HTTP.
+- **MCP SDK pinned to 1.x** (`mcp>=1.28,<2`): SDK 2.x renamed `FastMCP` and changed the client session API.
+- **Model:** `gpt-4o-mini` through the OpenAI Chat Completions tools API.
+- **UI sessions:** each Streamlit action opens a short-lived stdio session, which is simpler than keeping an async session alive across Streamlit reruns.

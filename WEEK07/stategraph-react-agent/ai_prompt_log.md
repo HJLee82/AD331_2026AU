@@ -208,7 +208,90 @@ tests/test_graph.py::test_thread_isolation_and_turn_reset PASSED
  
 ---
  
-<!-- Next finding to add after testing:
-     - Finding 3: rejected sensitive calls are not recorded, so a repeated proposal re-triggers approval
--->
+### Finding 3: A rejected sensitive action can be re-proposed, re-triggering approval
+ 
+**Severity:** High. The assignment's "Infinite Loop on Human Rejection" audit item. Only the system prompt prevented an endless approve/reject cycle.
+ 
+**Where:** `src/graph.py` (`human_approval_gate`, `circuit_breaker_node`), `src/circuit_breaker.py` (`evaluate()`), `src/state.py`
+ 
+**Before (AI draft):** on rejection, the gate injected `REJECTED_BY_HUMAN` ToolMessages but recorded nothing the breaker could check. Hashes were only appended in `tool_executor_node`, which a rejected call never reaches.
+```python
+return Command(
+    goto=AGENT,
+    update={"messages": rejections, "approval_status": "REJECTED", "pending_approval": None},
+)
+```
+ 
+**Evidence:** a scripted "stubborn" model proposes the same `execute_wire_transfer(R-9, $500)` again right after the human rejects it:
+```python
+def test_rejected_call_is_not_reproposed() -> None:
+    transfer = dict(recipient_id="R-9", amount_usd=500.0)
+    llm = ScriptedChatModel(responses=[
+        AIMessage(content="", tool_calls=[call("execute_wire_transfer", **transfer)]),
+        AIMessage(content="", tool_calls=[call("execute_wire_transfer", **transfer)]),  # stubborn retry
+        AIMessage(content="Understood, transfer cancelled."),
+    ])
+    graph = build_graph(llm, MemorySaver())
+    graph.invoke(initial_state("Wire $500 to R-9"), cfg("t7"))
+    graph.invoke(Command(resume="REJECTED"), cfg("t7"))
+    assert graph.get_state(cfg("t7")).next != ("human_approval_gate",)
+```
+```text
+FAILED tests/test_graph.py::test_rejected_call_is_not_reproposed
+E   assert ('human_approval_gate',) != ('human_approval_gate',)
+    state: 'executed_tool_hashes': [], 'pending_approval': {... 'call_1' execute_wire_transfer R-9 500.0 ...}
+```
+The same transfer was waiting for human approval a **second** time, and nothing in the state remembered the rejection.
+ 
+**Why it's a bug:**
+- The rejection was only communicated to the LLM in natural language. If the model ignores it, the operator is asked to approve the same transfer again and again, up to the iteration limit. The assignment specifically warns about this "endless approval cycle".
+- Safety must not depend on the model obeying the prompt; the graph should enforce it.
+ 
+**After (fix):** remember the hash of every rejected sensitive call and trip the circuit breaker if the model proposes one again.
+```python
+# state.py
+rejected_tool_hashes: list[str]
+ 
+# circuit_breaker.py: new trip reason, checked right after the iteration limit
+REJECTED_CALL_REPROPOSED = "REJECTED_CALL_REPROPOSED"
+...
+rejected = set(rejected_tool_hashes)
+for call, digest in zip(tool_calls, hash_tool_calls(tool_calls), strict=True):
+    if digest in rejected:
+        return BreakerVerdict(True, TripReason.REJECTED_CALL_REPROPOSED,
+                              f"'{call['name']}' was already rejected by the human reviewer")
+ 
+# graph.py: human_approval_gate (rejection path) records the rejected sensitive calls
+rejected_hashes = hash_tool_calls([tc for tc in tool_calls if is_sensitive(tc["name"])])
+... "rejected_tool_hashes": append_hashes(state.get("rejected_tool_hashes", []), rejected_hashes)
+ 
+# graph.py: circuit_breaker_node and error_node pass them to evaluate()
+verdict = evaluate(..., rejected_tool_hashes=state.get("rejected_tool_hashes", []))
+ 
+# graph.py: agent_node clears the list on a new human message, so the user can ask again on purpose
+update["rejected_tool_hashes"] = []
+```
+The test also asserts the reason:
+```python
+assert "REJECTED_CALL_REPROPOSED" in graph.get_state(cfg("t7")).values["messages"][-1].content
+```
+ 
+**Mistake I made while fixing (worth noting):** my first attempt put
+`rejected_tool_hashes=state.get(...),` on its own line **above** the `evaluate(...)` call in
+`circuit_breaker_node`. Python treated it as an unused local variable (a tuple, because of the trailing
+comma), so `evaluate()` silently used its empty default and the test still failed. No error was raised,
+so the bug was only caught because the test asserted the behavior.
+ 
+**Result after fix:** `7 passed`
+ 
+**Commit:** "Fix 3: block re-proposal of human-rejected sensitive calls"
+ 
+---
+ 
+## 5. Remaining audit notes (not fixed)
+ 
+- **Rejecting a mixed batch also cancels the safe calls in it** (`human_approval_gate`): if the model
+  returns `query_service_metrics` + `execute_wire_transfer` together, Reject marks both as rejected, so the
+  read-only query never runs. Low impact (the agent can re-query on its next turn); left as a known limitation.
+- **Test file location:** the AI wrote its tests to `src/test_graph.py` instead of `tests/` (moved in Fix 1).
  
