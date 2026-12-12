@@ -86,3 +86,9 @@ Provide clean, modular, typed code split across the designated files. Do not wri
 - **Timeout kills only the pytest process:** `subprocess.run(timeout=...)` does not kill child processes the code might start. A process group kill or a container would cover that.
 - **`preexec_fn` and threads:** Python's docs warn `preexec_fn` is not thread-safe, and Streamlit runs scripts in a thread.
 - **Spec coverage not enforced:** the Coder is told to write one test per spec case, but nothing checks it.
+
+## Live-run findings (real API)
+- **Wrong test oracle (gpt-4o-mini):** the Spec/Coder computed wrong expected values (e.g. `MMMCMXC` expected 3900/1990; correct is 3990), and the LLM reviewer agreed with the wrong test 3 of 4 times. The exit-code rule never allowed a false PASS; the hard stop ended the loop at 4. Evidence: `demo_logs/`.
+- **Invented requirements (gpt-4o-mini):** the Spec Agent added limits the request did not ask for (e.g. "IIIIIIIIII must raise ValueError" when the request said "no upper limit"), so the squad could not converge.
+- **Fixes applied:** the Spec prompt now treats expected values as the test oracle (compute step by step, prefer short inputs); the sandbox disables the pytest-asyncio plugin so its warning no longer pollutes QA feedback. Further prompt rules made results worse and were reverted.
+- **Result:** with **gpt-5.1** (sidebar Model box), Run A converged at 1/4 and Run B (bug injection) failed on #1 and self-healed on #2. gpt-4o-mini stays the default to keep costs low.
