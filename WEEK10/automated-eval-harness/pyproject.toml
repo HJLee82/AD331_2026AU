@@ -1,0 +1,30 @@
+[project]
+name = "automated-eval-harness"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Hyejin Lee", email = "wlslsue@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "deepeval>=2.5.5",
+    "fastapi>=0.168.0",
+    "openai>=3.68.0",
+    "pandas>=3.1.2",
+    "pydantic>=2.14.4",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "python-dotenv>=1.2.4",
+    "ragas>=0.4.4",
+    "streamlit>=1.68.0",
+    "tabulate>=0.10.0",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+automated-eval-harness = "automated_eval_harness:main"
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"
